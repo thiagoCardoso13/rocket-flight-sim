@@ -5,7 +5,7 @@ use crate::catalog::{FlightSpec, Kind};
 use crate::logs;
 use crate::reference::{self, Reference};
 use crate::rocket::{DragCurve, Rocket};
-use crate::sim::{simulate, SimConfig};
+use crate::sim::{simulate, Flight, SimConfig};
 use crate::sim2d::{self, Config2d};
 use crate::teensy;
 use crate::thrustcurve::{self, MotorData};
@@ -94,14 +94,19 @@ pub fn apogee_at_angle(inp: &FlightInputs, drag: DragCurve, launch_angle: f64) -
     sim2d::apogee(&build_rocket(inp, drag)?, &cfg)
 }
 
-/// Flies the flight with the given drag and returns its apogee and timing.
-pub fn simulate_flight(inp: &FlightInputs, drag: DragCurve) -> Result<Reference> {
+/// Flies the flight with the given drag and returns the whole simulated flight.
+pub fn fly(inp: &FlightInputs, drag: DragCurve) -> Result<Flight> {
     let rocket = build_rocket(inp, drag)?;
     let cfg = SimConfig {
         elevation: inp.elevation_m,
         ..SimConfig::default()
     };
-    let f = simulate(&rocket, &cfg)?;
+    simulate(&rocket, &cfg)
+}
+
+/// Flies the flight with the given drag and returns its apogee and timing.
+pub fn simulate_flight(inp: &FlightInputs, drag: DragCurve) -> Result<Reference> {
+    let f = fly(inp, drag)?;
     let series: Vec<(f64, f64)> = f.trajectory.iter().map(|p| (p.t, p.altitude)).collect();
     let r = reference::from_series(&series).context("simulated rocket never climbed 5 m")?;
     Ok(Reference {

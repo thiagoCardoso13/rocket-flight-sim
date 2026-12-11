@@ -146,6 +146,31 @@ pub fn per_rocket(data_dir: &Path) -> Result<String> {
     Ok(md)
 }
 
+/// The simulated trajectory of one catalog flight with the globally calibrated drag, as CSV with
+/// time counted from liftoff (the 5 m crossing is not used here: t = 0 is ignition).
+pub fn trajectory_csv(data_dir: &Path, id: &str) -> Result<String> {
+    let cat = catalog::load()?;
+    let spec = cat
+        .flights
+        .iter()
+        .find(|f| f.id == id)
+        .ok_or_else(|| anyhow::anyhow!("unknown flight {id}"))?;
+    let cal: Vec<FlightInputs> = cat
+        .flights
+        .iter()
+        .filter(|f| f.group == Group::Calibration)
+        .map(|f| compare::load_inputs(f, data_dir))
+        .collect::<Result<_>>()?;
+    let k = compare::calibrate(&cal, 0.2, 1.5)?;
+    let inp = compare::load_inputs(spec, data_dir)?;
+    let f = compare::fly(&inp, compare::drag_template(k))?;
+    let mut out = String::from("t_s,altitude_m,velocity_ms\n");
+    for p in &f.trajectory {
+        let _ = writeln!(out, "{:.3},{:.2},{:.2}", p.t, p.altitude, p.velocity);
+    }
+    Ok(out)
+}
+
 /// Spearman rank correlation (ties share the mean rank).
 pub fn spearman(a: &[f64], b: &[f64]) -> f64 {
     fn ranks(v: &[f64]) -> Vec<f64> {

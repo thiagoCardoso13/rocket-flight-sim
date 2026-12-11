@@ -4,7 +4,7 @@ A rocket flight simulator in Rust (thrust, drag, atmosphere, gravity), validated
 flight logs from open sources. The goal is a stated, measured error against real flights, not a
 pretty trajectory.
 
-**Status:** phases 0 to 5 done. A simulator that reproduces real flights to about 10% on rockets it
+**Status:** complete. [Report](https://thiagocardoso13.github.io/rocket-flight-sim/). A simulator that reproduces real flights to about 10% on rockets it
 has not seen (11.1% mean apogee error on six untouched flights, against 19.1% for a constant Cd of
 0.5), and to about 2% to 5% once the drag of the specific rocket is fitted. See the
 [final test](docs/final.md), the [validation](docs/validation.md), why 3D was skipped

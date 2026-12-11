@@ -37,6 +37,8 @@ enum Command {
         #[arg(long, default_value = "docs/final_test.md")]
         out: PathBuf,
     },
+    /// Simulated trajectory of a catalog flight (calibrated drag) as CSV on stdout.
+    Trajectory { id: String },
     /// Post-hoc diagnostic after the final test: a drag scale fitted per rocket.
     PerRocket,
     /// Could a tilted launch (wind) explain the model's apogee errors? Writes the tables.
@@ -120,6 +122,7 @@ fn main() -> Result<()> {
                 ),
             )?;
         }
+        Command::Trajectory { id } => print!("{}", report::trajectory_csv(&cli.data_dir, &id)?),
         Command::PerRocket => println!("{}", report::per_rocket(&cli.data_dir)?),
         Command::WindCheck { out } => {
             let md = report::wind_check(&cli.data_dir)?;
