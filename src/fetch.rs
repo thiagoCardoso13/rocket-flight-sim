@@ -1,6 +1,7 @@
 //! Downloads the open flight data into `data/raw`. Nothing here is committed to the repository:
 //! the source page states no licence, so files are fetched on demand and cited.
 
+use crate::catalog::{self, Group};
 use anyhow::{bail, Context, Result};
 use std::io::Read;
 use std::path::Path;
@@ -42,6 +43,39 @@ pub const FILES: &[(&str, &str, bool)] = &[
         true,
     ),
 ];
+
+/// Fetches the logs of the catalog flights in `groups` that are not on disk yet.
+pub fn run_catalog(data_dir: &Path, groups: &[Group]) -> Result<()> {
+    let agent = ureq::AgentBuilder::new()
+        .user_agent("rocketsim (open-source flight simulator)")
+        .timeout(Duration::from_secs(300))
+        .build();
+    for f in catalog::load()?
+        .flights
+        .iter()
+        .filter(|f| groups.contains(&f.group))
+    {
+        let dest = f.local_path(data_dir);
+        if dest.exists() {
+            println!("have     {}", f.id);
+            continue;
+        }
+        let url = format!("{BASE}/FlightData/{}", f.remote);
+        let resp = agent
+            .get(&url)
+            .call()
+            .with_context(|| format!("GET {url}"))?;
+        if let Some(dir) = dest.parent() {
+            std::fs::create_dir_all(dir)?;
+        }
+        let tmp = dest.with_extension("part");
+        let mut out = std::fs::File::create(&tmp)?;
+        let n = std::io::copy(&mut resp.into_reader().take(300 << 20), &mut out)?;
+        std::fs::rename(&tmp, &dest)?;
+        println!("fetched  {} ({} MB)", f.id, n >> 20);
+    }
+    Ok(())
+}
 
 /// Fetches every file that is not already on disk. Large files only with `include_large`.
 pub fn run(data_dir: &Path, include_large: bool) -> Result<()> {

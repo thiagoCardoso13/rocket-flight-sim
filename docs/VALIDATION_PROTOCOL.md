@@ -58,3 +58,17 @@ before liftoff). For the one GPS-only flight, the altimeter value quoted on the 
 No wind, tilt or weathercocking; temperature is ISA; masses are the page's; the user-contributed
 motor curves (G77R, G79W) are less reliable than manufacturer ones. Baro apogee is itself good to
 a few metres.
+
+## Amendments
+
+Each entry says what changed, when, and whether any comparison had been seen.
+
+- **2026-12-11, before the first comparison.** Reading the calibration logs showed barometer
+  glitches (pressures near zero, and one-sample spikes that created a false early climb: a
+  38 s "time to apogee" on a 13 s flight). The reference now drops pressures under 20 kPa and
+  applies a 5-sample median to the barometric altitude. Reference apogees fell by 1% to 2% where
+  a spike had been the maximum (for example Weasel 973 m to 961 m). Only the measured side
+  changed; no simulation had been compared yet.
+- **2026-12-11, same time.** Liftoff is detected on the magnitude of the three accelerometer axes
+  instead of one axis, so the board orientation does not matter. Peak acceleration is therefore
+  not reported as a result (the magnitude is dominated by saturated spikes).

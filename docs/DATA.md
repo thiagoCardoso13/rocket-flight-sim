@@ -50,7 +50,7 @@ and the single highest sample moves with sensor noise (a synthetic test showed 0
 
 | Flight | Apogee AGL | Time to apogee (from 5 m) | Source |
 |---|---|---|---|
-| LOC Weasel, G80T, 2023-02-11 | 973 m (3191 ft) | 11.5 s | barometer in the Teensy log; peak acceleration saturates the 16 g sensor |
+| LOC Weasel, G80T, 2023-02-11 | 961 m (973 m before barometer glitches were filtered, see the protocol amendments) | 11.2 s | barometer in the Teensy log |
 | LOC DD Vulcanite, J270W, 2023-07-08 | 1962 m (6438 ft, from the page) | 17.6 s (GPS) | the page's Quark altimeter; GPS says 2030 m, 3.4% high |
 
 ### Exploratory simulation, not a validation

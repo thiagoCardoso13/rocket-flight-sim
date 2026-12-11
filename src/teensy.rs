@@ -1,8 +1,8 @@
 //! Reader for the Teensy flight-logger text format used by the Harvey Mudd rockets.
 //!
 //! Each line is `TAG, t, <microseconds>, key, value, key, value, ...`. Tags used here:
-//! `MS5` barometer (`T` in degrees C, `P` in Pa, about 50 Hz) and `ICM` IMU (`ya` is the vertical
-//! axis in milli-g, about 1.1 kHz, saturating at 16 g). The other tags are ignored.
+//! `MS5` barometer (`T` in degrees C, `P` in Pa, about 50 Hz) and `ICM` IMU (`xa`, `ya`, `za` in milli-g,
+//! about 1.1 kHz, each axis saturating at 16 g). The other tags are ignored.
 
 use crate::atmosphere::pressure_altitude;
 use crate::reference::{self, Reference};
@@ -20,7 +20,7 @@ pub struct BaroSample {
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct AccelSample {
     pub t: f64,
-    /// Vertical acceleration in g, 1 g at rest on the pad.
+    /// Magnitude of the acceleration vector in g, 1 g at rest on the pad.
     pub g: f64,
 }
 
@@ -58,11 +58,18 @@ pub fn parse(reader: impl BufRead) -> Result<TeensyLog> {
         };
         let t = t_us / 1e6;
         if tag == "MS5" {
-            if let Some(p) = field(&parts, "P") {
+            // Pressures under 20 kPa (above 11 km) are bus glitches, not flights.
+            if let Some(p) = field(&parts, "P").filter(|p| *p > 20_000.0) {
                 log.baro.push(BaroSample { t, pressure_pa: p });
             }
-        } else if let Some(ya) = field(&parts, "ya") {
-            log.accel.push(AccelSample { t, g: ya / 1000.0 });
+        } else if let (Some(x), Some(y), Some(z)) = (
+            field(&parts, "xa"),
+            field(&parts, "ya"),
+            field(&parts, "za"),
+        ) {
+            // Magnitude, so the result does not depend on how the board was mounted.
+            let g = (x * x + y * y + z * z).sqrt() / 1000.0;
+            log.accel.push(AccelSample { t, g });
         }
     }
     if log.baro.len() < 10 || log.accel.len() < 100 {
@@ -92,8 +99,8 @@ impl TeensyLog {
         None
     }
 
-    /// Barometric altitude above the pad, from the pressure measured before liftoff.
-    pub fn baro_altitude(&self, liftoff: f64) -> Result<Vec<(f64, f64)>> {
+    /// Static pressure on the pad, Pa: the median of the barometer readings before liftoff.
+    pub fn pad_pressure(&self, liftoff: f64) -> Result<f64> {
         let mut pad: Vec<f64> = self
             .baro
             .iter()
@@ -104,11 +111,29 @@ impl TeensyLog {
             bail!("fewer than 10 barometer samples before liftoff");
         }
         pad.sort_by(f64::total_cmp);
-        let h_pad = pressure_altitude(pad[pad.len() / 2]);
+        Ok(pad[pad.len() / 2])
+    }
+
+    /// Barometric altitude above the pad, from the pressure measured before liftoff. A 5-sample
+    /// median removes the one- and two-sample spikes these sensors produce.
+    pub fn baro_altitude(&self, liftoff: f64) -> Result<Vec<(f64, f64)>> {
+        let h_pad = pressure_altitude(self.pad_pressure(liftoff)?);
+        let raw: Vec<f64> = self
+            .baro
+            .iter()
+            .map(|b| pressure_altitude(b.pressure_pa) - h_pad)
+            .collect();
         Ok(self
             .baro
             .iter()
-            .map(|b| (b.t, pressure_altitude(b.pressure_pa) - h_pad))
+            .enumerate()
+            .map(|(i, b)| {
+                let lo = i.saturating_sub(2);
+                let hi = (i + 3).min(raw.len());
+                let mut w = raw[lo..hi].to_vec();
+                w.sort_by(f64::total_cmp);
+                (b.t, w[w.len() / 2])
+            })
             .collect())
     }
 
@@ -124,6 +149,7 @@ impl TeensyLog {
         let reference = reference::from_series(&series).context("barometer never shows a climb")?;
         Ok(TeensySummary {
             reference,
+            pad_pressure_pa: self.pad_pressure(liftoff)?,
             liftoff_t: liftoff,
             max_accel_g: self.max_accel_g(),
             accel_saturated: self.max_accel_g() >= ACCEL_SATURATION_G,
@@ -134,6 +160,7 @@ impl TeensyLog {
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct TeensySummary {
     pub reference: Reference,
+    pub pad_pressure_pa: f64,
     pub liftoff_t: f64,
     pub max_accel_g: f64,
     pub accel_saturated: bool,
@@ -199,6 +226,20 @@ mod tests {
         );
         assert!((s.max_accel_g - 3.0).abs() < 1e-9);
         assert!(!s.accel_saturated);
+    }
+
+    #[test]
+    fn baro_glitches_do_not_create_a_false_climb() {
+        let mut log = parse(synthetic().as_bytes()).unwrap();
+        // two bad samples on the pad: a spike up (low pressure) and one down
+        log.baro[100].pressure_pa = 90_000.0;
+        log.baro[200].pressure_pa = 150_000.0;
+        let s = log.summarize().unwrap();
+        assert!(
+            (s.reference.time_to_apogee_s - 7.93).abs() < 0.2,
+            "{:?}",
+            s.reference
+        );
     }
 
     #[test]
