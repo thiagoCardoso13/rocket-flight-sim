@@ -4,6 +4,7 @@
 //! feet above mean sea level and vertical speed in ft/s. Rows can arrive out of order, so they
 //! are sorted by time and de-duplicated.
 
+use crate::reference::{self, Reference};
 use crate::units::ft_to_m;
 use anyhow::{bail, Context, Result};
 use std::path::Path;
@@ -24,6 +25,7 @@ pub struct FlightSummary {
     pub apogee_m: f64,
     pub time_to_apogee_s: f64,
     pub max_vertical_speed_ms: f64,
+    pub reference: Option<Reference>,
 }
 
 /// Reads a Featherweight GPS CSV. Altitude is made relative to the median of the first 20 samples
@@ -83,6 +85,12 @@ pub fn summarize(samples: &[Sample]) -> Option<FlightSummary> {
         apogee_m: top.altitude,
         time_to_apogee_s: top.t,
         max_vertical_speed_ms: vmax,
+        reference: reference::from_series(
+            &samples
+                .iter()
+                .map(|s| (s.t, s.altitude))
+                .collect::<Vec<_>>(),
+        ),
     })
 }
 

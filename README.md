@@ -4,13 +4,18 @@ A rocket flight simulator in Rust (thrust, drag, atmosphere, gravity), validated
 flight logs from open sources. The goal is a stated, measured error against real flights, not a
 pretty trajectory.
 
-**Status:** phase 1 done (1D simulator checked against closed-form solutions). Comparison with
-real flights is next. See the [plan](docs/PLAN.md), the [model](docs/MODEL.md) and the
+**Status:** phase 2 done (data ingest: ThrustCurve client, OpenRocket and flight-log readers).
+The comparison with real flights is next. See the [plan](docs/PLAN.md), the [model](docs/MODEL.md) and the
 [data notes](docs/DATA.md).
 
 ```bash
 cargo run -- simulate examples/synthetic-j-motor.json --csv flight.csv
-cargo run -- summarize path/to/gps_log.csv
+
+cargo run -- fetch                              # models and a GPS log into data/
+cargo run -- ork data/ork/DDVulcanite.ork       # mass, diameter, motors
+cargo run -- motor AeroTech HP-J270W            # thrust curve from ThrustCurve.org (cached)
+cargo run -- gps data/flights/ddvulcanite_j270w_2023-07-08_gps.csv
+cargo run --release -- teensy data/flights/weasel_g80t_2023-02-11_teensy.txt   # needs fetch --all
 ```
 
 The example rocket and motor are made up; they only show the tool running.

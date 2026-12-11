@@ -1,0 +1,215 @@
+//! Reader for the Teensy flight-logger text format used by the Harvey Mudd rockets.
+//!
+//! Each line is `TAG, t, <microseconds>, key, value, key, value, ...`. Tags used here:
+//! `MS5` barometer (`T` in degrees C, `P` in Pa, about 50 Hz) and `ICM` IMU (`ya` is the vertical
+//! axis in milli-g, about 1.1 kHz, saturating at 16 g). The other tags are ignored.
+
+use crate::atmosphere::pressure_altitude;
+use crate::reference::{self, Reference};
+use anyhow::{bail, Context, Result};
+use std::io::{BufRead, BufReader};
+use std::path::Path;
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct BaroSample {
+    /// Seconds on the logger's clock.
+    pub t: f64,
+    pub pressure_pa: f64,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct AccelSample {
+    pub t: f64,
+    /// Vertical acceleration in g, 1 g at rest on the pad.
+    pub g: f64,
+}
+
+#[derive(Debug, Default, Clone)]
+pub struct TeensyLog {
+    pub baro: Vec<BaroSample>,
+    pub accel: Vec<AccelSample>,
+}
+
+/// Accelerometer range limit: readings at or above this are clipped.
+pub const ACCEL_SATURATION_G: f64 = 15.9;
+
+fn field(parts: &[&str], key: &str) -> Option<f64> {
+    let i = parts.iter().position(|p| *p == key)?;
+    parts.get(i + 1)?.parse().ok()
+}
+
+pub fn read_file(path: &Path) -> Result<TeensyLog> {
+    let f = std::fs::File::open(path).with_context(|| format!("opening {path:?}"))?;
+    parse(BufReader::new(f))
+}
+
+pub fn parse(reader: impl BufRead) -> Result<TeensyLog> {
+    let mut log = TeensyLog::default();
+    for line in reader.lines() {
+        let line = line?;
+        let tag = line.get(..3).unwrap_or("");
+        if tag != "MS5" && tag != "ICM" {
+            continue;
+        }
+        let parts: Vec<&str> = line.split(',').map(str::trim).collect();
+        // Truncated lines (log cut mid-write) are skipped, not fatal.
+        let Some(t_us) = field(&parts, "t") else {
+            continue;
+        };
+        let t = t_us / 1e6;
+        if tag == "MS5" {
+            if let Some(p) = field(&parts, "P") {
+                log.baro.push(BaroSample { t, pressure_pa: p });
+            }
+        } else if let Some(ya) = field(&parts, "ya") {
+            log.accel.push(AccelSample { t, g: ya / 1000.0 });
+        }
+    }
+    if log.baro.len() < 10 || log.accel.len() < 100 {
+        bail!(
+            "not enough data ({} baro, {} accel samples)",
+            log.baro.len(),
+            log.accel.len()
+        );
+    }
+    Ok(log)
+}
+
+impl TeensyLog {
+    /// Time of liftoff: the start of the first run of `run` consecutive samples above `threshold` g.
+    pub fn liftoff_time(&self, threshold: f64, run: usize) -> Option<f64> {
+        let mut count = 0;
+        for (i, s) in self.accel.iter().enumerate() {
+            if s.g > threshold {
+                count += 1;
+                if count == run {
+                    return Some(self.accel[i + 1 - run].t);
+                }
+            } else {
+                count = 0;
+            }
+        }
+        None
+    }
+
+    /// Barometric altitude above the pad, from the pressure measured before liftoff.
+    pub fn baro_altitude(&self, liftoff: f64) -> Result<Vec<(f64, f64)>> {
+        let mut pad: Vec<f64> = self
+            .baro
+            .iter()
+            .filter(|b| b.t < liftoff - 0.5)
+            .map(|b| b.pressure_pa)
+            .collect();
+        if pad.len() < 10 {
+            bail!("fewer than 10 barometer samples before liftoff");
+        }
+        pad.sort_by(f64::total_cmp);
+        let h_pad = pressure_altitude(pad[pad.len() / 2]);
+        Ok(self
+            .baro
+            .iter()
+            .map(|b| (b.t, pressure_altitude(b.pressure_pa) - h_pad))
+            .collect())
+    }
+
+    pub fn max_accel_g(&self) -> f64 {
+        self.accel.iter().map(|a| a.g).fold(f64::MIN, f64::max)
+    }
+
+    pub fn summarize(&self) -> Result<TeensySummary> {
+        let liftoff = self
+            .liftoff_time(2.0, 50)
+            .context("no liftoff found (50 samples above 2 g)")?;
+        let series = self.baro_altitude(liftoff)?;
+        let reference = reference::from_series(&series).context("barometer never shows a climb")?;
+        Ok(TeensySummary {
+            reference,
+            liftoff_t: liftoff,
+            max_accel_g: self.max_accel_g(),
+            accel_saturated: self.max_accel_g() >= ACCEL_SATURATION_G,
+        })
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct TeensySummary {
+    pub reference: Reference,
+    pub liftoff_t: f64,
+    pub max_accel_g: f64,
+    pub accel_saturated: bool,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::atmosphere::isa;
+
+    /// A made-up flight: 20 s on the pad, 3 g for 1 s, then a 300 m climb over 8 s.
+    fn synthetic() -> String {
+        let mut s = String::from("LIS, t, 5, xh, 0, yh, 0, zh, 0\ngarbage line\n");
+        let t0: u64 = 1_000_000_000;
+        for k in 0..30_000u64 {
+            let t = t0 + k * 1000; // 1 kHz, 30 s
+            let sec = k as f64 / 1000.0;
+            let g = if (20.0..21.0).contains(&sec) {
+                3.0
+            } else {
+                1.0
+            };
+            s += &format!("ICM, t, {t}, xa, 0, ya, {}, za, 0, T, 20\n", g * 1000.0);
+        }
+        for k in 0..1500u64 {
+            let t = t0 + k * 20_000; // 50 Hz
+            let sec = k as f64 / 50.0;
+            let h = if sec < 21.0 {
+                0.0
+            } else {
+                (300.0 * (1.0 - ((sec - 29.0) / 8.0).powi(2))).max(0.0)
+            };
+            let p = isa(870.0 + h).pressure;
+            s += &format!("MS5, t, {t}, T, 20, P, {}\n", p.round());
+        }
+        s += "MS5, t, 99\n"; // truncated, skipped
+        s
+    }
+
+    #[test]
+    fn parses_and_ignores_other_tags_and_truncated_lines() {
+        let log = parse(synthetic().as_bytes()).unwrap();
+        assert_eq!(log.accel.len(), 30_000);
+        assert_eq!(log.baro.len(), 1500);
+        assert!((log.accel[0].g - 1.0).abs() < 1e-12);
+    }
+
+    #[test]
+    fn finds_liftoff_and_barometric_apogee() {
+        let log = parse(synthetic().as_bytes()).unwrap();
+        let s = log.summarize().unwrap();
+        assert!((s.liftoff_t - 1020.0).abs() < 0.01, "{}", s.liftoff_t);
+        assert!(
+            (s.reference.apogee_m - 300.0).abs() < 1.5,
+            "{}",
+            s.reference.apogee_m
+        );
+        // 5 m is crossed at sec 29 - 8*sqrt(1-5/300) ~ 21.07, apogee at 29
+        assert!(
+            (s.reference.time_to_apogee_s - 7.93).abs() < 0.1,
+            "{:?}",
+            s.reference
+        );
+        assert!((s.max_accel_g - 3.0).abs() < 1e-9);
+        assert!(!s.accel_saturated);
+    }
+
+    #[test]
+    fn a_single_noise_spike_is_not_liftoff() {
+        let mut log = parse(synthetic().as_bytes()).unwrap();
+        log.accel[100].g = 9.0;
+        assert!((log.liftoff_time(2.0, 50).unwrap() - 1020.0).abs() < 0.01);
+    }
+
+    #[test]
+    fn rejects_files_with_no_data() {
+        assert!(parse("hello\nworld\n".as_bytes()).is_err());
+    }
+}

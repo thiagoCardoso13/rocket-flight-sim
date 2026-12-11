@@ -2,8 +2,13 @@
 
 pub mod atmosphere;
 pub mod config;
+pub mod fetch;
 pub mod logs;
 pub mod motor;
+pub mod ork;
+pub mod reference;
 pub mod rocket;
 pub mod sim;
+pub mod teensy;
+pub mod thrustcurve;
 pub mod units;

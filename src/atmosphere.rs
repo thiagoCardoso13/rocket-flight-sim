@@ -35,6 +35,17 @@ pub fn isa(h: f64) -> Air {
     }
 }
 
+/// Inverse of [`isa`]: altitude in metres for a static pressure in pascals (pressure altitude).
+pub fn pressure_altitude(pressure: f64) -> f64 {
+    let p11 = isa(H_TROPOPAUSE).pressure;
+    if pressure >= p11 {
+        T0 / LAPSE * ((pressure / P0).powf(-LAPSE * R / G0) - 1.0)
+    } else {
+        let t11 = T0 + LAPSE * H_TROPOPAUSE;
+        H_TROPOPAUSE - R * t11 / G0 * (pressure / p11).ln()
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -57,6 +68,14 @@ mod tests {
         assert!(close(isa(11_000.0).pressure, 22_632.0, 2e-3));
         assert!(close(isa(15_000.0).pressure, 12_045.0, 3e-3));
         assert!(close(isa(11_000.0).temperature, 216.65, 1e-4));
+    }
+
+    #[test]
+    fn pressure_altitude_inverts_isa() {
+        for h in (-400..19_000).step_by(350) {
+            let h = f64::from(h);
+            assert!((pressure_altitude(isa(h).pressure) - h).abs() < 1e-6, "{h}");
+        }
     }
 
     #[test]
