@@ -134,6 +134,29 @@ fn agent() -> ureq::Agent {
         .build()
 }
 
+/// POSTs JSON, waiting and retrying when the server says it is rate limiting (HTTP 429).
+fn post_json<T: serde::de::DeserializeOwned>(
+    agent: &ureq::Agent,
+    url: &str,
+    body: serde_json::Value,
+) -> Result<T> {
+    let mut wait = 5;
+    for attempt in 0..5 {
+        match agent.post(url).send_json(body.clone()) {
+            Ok(resp) => return Ok(resp.into_json()?),
+            Err(ureq::Error::Status(429, resp)) if attempt < 4 => {
+                let hinted = resp
+                    .header("Retry-After")
+                    .and_then(|v| v.parse::<u64>().ok());
+                std::thread::sleep(Duration::from_secs(hinted.unwrap_or(wait).min(60)));
+                wait *= 2;
+            }
+            Err(e) => return Err(e).with_context(|| format!("POST {url}")),
+        }
+    }
+    bail!("ThrustCurve kept answering 429")
+}
+
 fn cache_path(dir: &Path, manufacturer: &str, designation: &str) -> PathBuf {
     let clean = |s: &str| {
         s.chars()
@@ -160,26 +183,18 @@ pub fn motor(cache_dir: &Path, manufacturer: &str, designation: &str) -> Result<
         return serde_json::from_str(&text).with_context(|| format!("corrupt cache {path:?}"));
     }
     let agent = agent();
-    let search: SearchResponse = agent
-        .post(&format!("{API}/search.json"))
-        .send_json(serde_json::json!({
-            "manufacturer": manufacturer,
-            "designation": designation,
-            "maxResults": 20
-        }))
-        .context("ThrustCurve search")?
-        .into_json()?;
+    let search: SearchResponse = post_json(
+        &agent,
+        &format!("{API}/search.json"),
+        serde_json::json!({"manufacturer": manufacturer, "designation": designation, "maxResults": 20}),
+    )?;
     let hit = pick_motor(&search.results, designation)
         .with_context(|| format!("{manufacturer} {designation} not found on ThrustCurve.org"))?;
-    let dl: DownloadResponse = agent
-        .post(&format!("{API}/download.json"))
-        .send_json(serde_json::json!({
-            "motorIds": [hit.motor_id],
-            "format": "RASP",
-            "data": "samples"
-        }))
-        .context("ThrustCurve download")?
-        .into_json()?;
+    let dl: DownloadResponse = post_json(
+        &agent,
+        &format!("{API}/download.json"),
+        serde_json::json!({"motorIds": [hit.motor_id], "format": "RASP", "data": "samples"}),
+    )?;
     let file = pick_simfile(dl.results).context("no thrust curve available for this motor")?;
     let data = build(hit, manufacturer, file)?;
     std::fs::create_dir_all(cache_dir)?;
