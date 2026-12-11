@@ -1,0 +1,11 @@
+{
+  "name": "Synthetic 57 mm rocket on a made-up J-class motor (not a real flight)",
+  "dry_mass_kg": 1.4,
+  "diameter_m": 0.0576,
+  "cd": [[0.0, 0.45], [0.7, 0.48], [0.95, 0.65], [1.2, 0.7], [2.0, 0.55]],
+  "launch_elevation_m": 0,
+  "motor": {
+    "thrust_curve": [[0.0, 0.0], [0.05, 380.0], [0.3, 320.0], [3.5, 240.0], [4.0, 150.0], [4.2, 0.0]],
+    "propellant_mass_kg": 0.45
+  }
+}

@@ -4,12 +4,16 @@ A rocket flight simulator in Rust (thrust, drag, atmosphere, gravity), validated
 flight logs from open sources. The goal is a stated, measured error against real flights, not a
 pretty trajectory.
 
-**Status:** phase 0 done (feasibility, ISA atmosphere, flight-log reader). The simulator itself
-is next. See the [plan](docs/PLAN.md) and the [data notes](docs/DATA.md).
+**Status:** phase 1 done (1D simulator checked against closed-form solutions). Comparison with
+real flights is next. See the [plan](docs/PLAN.md), the [model](docs/MODEL.md) and the
+[data notes](docs/DATA.md).
 
 ```bash
+cargo run -- simulate examples/synthetic-j-motor.json --csv flight.csv
 cargo run -- summarize path/to/gps_log.csv
 ```
+
+The example rocket and motor are made up; they only show the tool running.
 
 ## Data
 
