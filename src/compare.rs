@@ -3,10 +3,10 @@
 use crate::atmosphere::pressure_altitude;
 use crate::catalog::{FlightSpec, Kind};
 use crate::logs;
-use crate::motor::Motor;
 use crate::reference::{self, Reference};
 use crate::rocket::{DragCurve, Rocket};
 use crate::sim::{simulate, SimConfig};
+use crate::sim2d::{self, Config2d};
 use crate::teensy;
 use crate::thrustcurve::{self, MotorData};
 use anyhow::{bail, Context, Result};
@@ -71,16 +71,32 @@ pub fn load_inputs(spec: &FlightSpec, data_dir: &Path) -> Result<FlightInputs> {
     })
 }
 
-/// Flies the flight with the given drag and returns its apogee and timing.
-pub fn simulate_flight(inp: &FlightInputs, drag: DragCurve) -> Result<Reference> {
-    let motor: Motor = inp.motor.to_motor()?;
-    let rocket = Rocket::new(
+fn build_rocket(inp: &FlightInputs, drag: DragCurve) -> Result<Rocket> {
+    Rocket::new(
         inp.spec.id.clone(),
         inp.spec.dry_mass_kg + inp.motor.case_mass_kg(),
         inp.spec.diameter_m,
         drag,
-        motor,
-    )?;
+        inp.motor.to_motor()?,
+    )
+}
+
+/// Apogee of the flight launched at `launch_angle` radians from the vertical (2D model).
+pub fn apogee_at_angle(inp: &FlightInputs, drag: DragCurve, launch_angle: f64) -> Result<f64> {
+    let cfg = Config2d {
+        base: SimConfig {
+            elevation: inp.elevation_m,
+            ..SimConfig::default()
+        },
+        launch_angle,
+        rail_speed: 15.0,
+    };
+    sim2d::apogee(&build_rocket(inp, drag)?, &cfg)
+}
+
+/// Flies the flight with the given drag and returns its apogee and timing.
+pub fn simulate_flight(inp: &FlightInputs, drag: DragCurve) -> Result<Reference> {
+    let rocket = build_rocket(inp, drag)?;
     let cfg = SimConfig {
         elevation: inp.elevation_m,
         ..SimConfig::default()

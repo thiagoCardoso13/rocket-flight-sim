@@ -79,7 +79,7 @@ struct Forces {
     mach: f64,
 }
 
-fn air(cfg: &SimConfig, h: f64) -> Air {
+pub(crate) fn air(cfg: &SimConfig, h: f64) -> Air {
     match cfg.atmosphere {
         Atmosphere::Isa => isa(cfg.elevation + h),
         Atmosphere::Constant {
@@ -94,7 +94,7 @@ fn air(cfg: &SimConfig, h: f64) -> Air {
     }
 }
 
-fn gravity(cfg: &SimConfig, h: f64) -> f64 {
+pub(crate) fn gravity(cfg: &SimConfig, h: f64) -> f64 {
     match cfg.gravity {
         Gravity::Constant => G0,
         Gravity::InverseSquare => {

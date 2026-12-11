@@ -96,3 +96,121 @@ pub fn run(data_dir: &Path, groups: &[Group]) -> Result<Outcome> {
         markdown: md,
     })
 }
+
+/// Spearman rank correlation (ties share the mean rank).
+pub fn spearman(a: &[f64], b: &[f64]) -> f64 {
+    fn ranks(v: &[f64]) -> Vec<f64> {
+        let mut idx: Vec<usize> = (0..v.len()).collect();
+        idx.sort_by(|&i, &j| v[i].total_cmp(&v[j]));
+        let mut r = vec![0.0; v.len()];
+        let mut i = 0;
+        while i < idx.len() {
+            let mut j = i;
+            while j + 1 < idx.len() && v[idx[j + 1]] == v[idx[i]] {
+                j += 1;
+            }
+            let mean = 0.5 * (i + j) as f64 + 1.0;
+            for &k in &idx[i..=j] {
+                r[k] = mean;
+            }
+            i = j + 1;
+        }
+        r
+    }
+    let (ra, rb) = (ranks(a), ranks(b));
+    let n = a.len() as f64;
+    let (ma, mb) = (ra.iter().sum::<f64>() / n, rb.iter().sum::<f64>() / n);
+    let cov: f64 = ra.iter().zip(&rb).map(|(x, y)| (x - ma) * (y - mb)).sum();
+    let va: f64 = ra.iter().map(|x| (x - ma).powi(2)).sum();
+    let vb: f64 = rb.iter().map(|y| (y - mb).powi(2)).sum();
+    cov / (va * vb).sqrt()
+}
+
+const ANGLES_DEG: [f64; 5] = [5.0, 10.0, 15.0, 20.0, 30.0];
+
+/// Could a tilted flight explain the apogee errors? Uses calibration and validation flights only.
+pub fn wind_check(data_dir: &Path) -> Result<String> {
+    let cat = catalog::load()?;
+    let inputs: Vec<FlightInputs> = cat
+        .flights
+        .iter()
+        .filter(|f| f.group != Group::Final)
+        .map(|f| compare::load_inputs(f, data_dir))
+        .collect::<Result<_>>()?;
+    let cal: Vec<FlightInputs> = cat
+        .flights
+        .iter()
+        .filter(|f| f.group == Group::Calibration)
+        .map(|f| compare::load_inputs(f, data_dir))
+        .collect::<Result<_>>()?;
+    let k = compare::calibrate(&cal, 0.2, 1.5)?;
+
+    let mut md = String::new();
+    let _ = writeln!(md, "Drag scale k = {k:.3} (fitted on the calibration flights). Apogee loss from launching at an angle from the vertical, 2D model with thrust along the velocity, rail speed 15 m/s.\n");
+    let _ = write!(md, "| Flight | Wind mph | Model error % |");
+    for a in ANGLES_DEG {
+        let _ = write!(md, " loss at {a:.0} deg % |");
+    }
+    let _ = writeln!(md, " Angle that removes the error |");
+    let _ = writeln!(md, "|---|---|---|{}---|", "---|".repeat(ANGLES_DEG.len()));
+    let (mut errs, mut winds) = (Vec::new(), Vec::new());
+    for inp in &inputs {
+        let drag = || compare::drag_template(k);
+        let a0 = compare::apogee_at_angle(inp, drag(), 0.0)?;
+        let err = 100.0 * (a0 - inp.measured.apogee_m) / inp.measured.apogee_m;
+        let mut cells = String::new();
+        for a in ANGLES_DEG {
+            let ai = compare::apogee_at_angle(inp, drag(), a.to_radians())?;
+            let _ = write!(cells, " {:.1} |", 100.0 * (a0 - ai) / a0);
+        }
+        let needed = if a0 <= inp.measured.apogee_m {
+            "none: simulation already low".to_string()
+        } else {
+            let (mut lo, mut hi) = (0.0_f64, 70.0_f64.to_radians());
+            if compare::apogee_at_angle(inp, drag(), hi)? > inp.measured.apogee_m {
+                "more than 70 deg".to_string()
+            } else {
+                for _ in 0..40 {
+                    let mid = 0.5 * (lo + hi);
+                    if compare::apogee_at_angle(inp, drag(), mid)? > inp.measured.apogee_m {
+                        lo = mid;
+                    } else {
+                        hi = mid;
+                    }
+                }
+                format!("{:.0} deg", (0.5 * (lo + hi)).to_degrees())
+            }
+        };
+        let wind = inp.spec.wind_mph;
+        let _ = writeln!(
+            md,
+            "| {} | {} | {err:+.1} |{cells} {needed} |",
+            inp.spec.id,
+            wind.map_or("?".into(), |w| format!("{w:.0}"))
+        );
+        if let Some(w) = wind {
+            errs.push(err);
+            winds.push(w);
+        }
+    }
+    let _ = writeln!(
+        md,
+        "\nSpearman correlation between wind and model error over {} flights with a recorded wind: **{:+.2}**.",
+        errs.len(),
+        spearman(&winds, &errs)
+    );
+    Ok(md)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::spearman;
+
+    #[test]
+    fn spearman_handles_order_and_ties() {
+        assert!((spearman(&[1.0, 2.0, 3.0], &[10.0, 20.0, 30.0]) - 1.0).abs() < 1e-12);
+        assert!((spearman(&[1.0, 2.0, 3.0], &[3.0, 2.0, 1.0]) + 1.0).abs() < 1e-12);
+        let r = spearman(&[1.0, 1.0, 2.0, 3.0], &[1.0, 2.0, 3.0, 4.0]);
+        assert!(r > 0.9 && r < 1.0);
+    }
+}
