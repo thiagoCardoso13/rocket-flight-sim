@@ -4,10 +4,11 @@ A rocket flight simulator in Rust (thrust, drag, atmosphere, gravity), validated
 flight logs from open sources. The goal is a stated, measured error against real flights, not a
 pretty trajectory.
 
-**Status:** phase 4 done (a 3D model with wind was evaluated and judged not worth building,
-see [wind.md](docs/wind.md)). Phase 3: simulator compared with real flights, one drag scale fitted on 5 flights
-and checked on 2 others (3.5% apogee error against 31% for a constant Cd of 0.5). See the
-[validation](docs/validation.md). A final test on 6 untouched flights is still to run. See the [plan](docs/PLAN.md), the [model](docs/MODEL.md) and the
+**Status:** phases 0 to 5 done. A simulator that reproduces real flights to about 10% on rockets it
+has not seen (11.1% mean apogee error on six untouched flights, against 19.1% for a constant Cd of
+0.5), and to about 2% to 5% once the drag of the specific rocket is fitted. See the
+[final test](docs/final.md), the [validation](docs/validation.md), why 3D was skipped
+([wind](docs/wind.md)), the [model](docs/MODEL.md), the [plan](docs/PLAN.md) and the
 [data notes](docs/DATA.md).
 
 ```bash
@@ -17,6 +18,7 @@ cargo run -- fetch                              # models and a GPS log into data
 cargo run -- fetch --group calibration          # logs of one validation group
 cargo run --release -- validate                 # fit, compare, write docs/validation_tables.md
 cargo run --release -- wind-check               # could a tilted launch explain the errors?
+cargo run --release -- final-test               # the six final flights; runs once
 cargo run -- ork data/ork/DDVulcanite.ork       # mass, diameter, motors
 cargo run -- motor AeroTech HP-J270W            # thrust curve from ThrustCurve.org (cached)
 cargo run -- gps data/flights/ddvulcanite_j270w_2023-07-08_gps.csv

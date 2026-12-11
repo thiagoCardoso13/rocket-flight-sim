@@ -97,6 +97,55 @@ pub fn run(data_dir: &Path, groups: &[Group]) -> Result<Outcome> {
     })
 }
 
+/// Post-hoc diagnostic, run after the final test: one drag scale fitted per rocket on all of its
+/// flights, against the single global scale. Not a result, and not for selecting a model.
+pub fn per_rocket(data_dir: &Path) -> Result<String> {
+    let cat = catalog::load()?;
+    let all: Vec<FlightInputs> = cat
+        .flights
+        .iter()
+        .map(|f| compare::load_inputs(f, data_dir))
+        .collect::<Result<_>>()?;
+    let global = compare::calibrate(
+        &all.iter()
+            .filter(|i| i.spec.group == Group::Calibration)
+            .map(|i| compare::load_inputs(&i.spec, data_dir))
+            .collect::<Result<Vec<_>>>()?,
+        0.2,
+        1.5,
+    )?;
+    let mut rockets: Vec<&str> = all.iter().map(|i| i.spec.rocket.as_str()).collect();
+    rockets.sort();
+    rockets.dedup();
+    let mut md = String::from(
+        "| Rocket | Flights | Own k | Error with the global k (mean abs %) | Error with its own k (mean abs %) |\n|---|---|---|---|---|\n",
+    );
+    for r in rockets {
+        let mine: Vec<FlightInputs> = all
+            .iter()
+            .filter(|i| i.spec.rocket == r)
+            .map(|i| compare::load_inputs(&i.spec, data_dir))
+            .collect::<Result<_>>()?;
+        let k = compare::calibrate(&mine, 0.2, 1.5)?;
+        let stat = |scale: f64| -> Result<f64> {
+            let rows = mine
+                .iter()
+                .map(|i| compare::run(i, compare::drag_template(scale)))
+                .collect::<Result<Vec<_>>>()?;
+            Ok(apogee_stats(&rows).0)
+        };
+        let _ = writeln!(
+            md,
+            "| {r} | {} | {k:.3} | {:.1} | {:.1} |",
+            mine.len(),
+            stat(global)?,
+            stat(k)?
+        );
+    }
+    let _ = writeln!(md, "\nGlobal k (calibration flights only): {global:.3}.");
+    Ok(md)
+}
+
 /// Spearman rank correlation (ties share the mean rank).
 pub fn spearman(a: &[f64], b: &[f64]) -> f64 {
     fn ranks(v: &[f64]) -> Vec<f64> {

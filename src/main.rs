@@ -37,6 +37,8 @@ enum Command {
         #[arg(long, default_value = "docs/final_test.md")]
         out: PathBuf,
     },
+    /// Post-hoc diagnostic after the final test: a drag scale fitted per rocket.
+    PerRocket,
     /// Could a tilted launch (wind) explain the model's apogee errors? Writes the tables.
     WindCheck {
         #[arg(long, default_value = "docs/wind_tables.md")]
@@ -118,6 +120,7 @@ fn main() -> Result<()> {
                 ),
             )?;
         }
+        Command::PerRocket => println!("{}", report::per_rocket(&cli.data_dir)?),
         Command::WindCheck { out } => {
             let md = report::wind_check(&cli.data_dir)?;
             println!("{md}");
